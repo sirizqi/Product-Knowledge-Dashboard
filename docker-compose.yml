@@ -1,0 +1,14 @@
+# Share the existing backend project's services and persistent volumes.
+name: product-knowledge
+include:
+  - path: ${BACKEND_COMPOSE_FILE:-../product-knowledge-api/docker-compose.yml}
+
+services:
+  frontend:
+    build: .
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-3000}:80"
+    depends_on:
+      api:
+        condition: service_started
+    restart: unless-stopped
