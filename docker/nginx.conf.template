@@ -5,11 +5,15 @@ server {
     index index.html;
 
     location /api/ {
-        # Look up the Compose service again if the API container is replaced.
+        # Resolve the backend again when its address changes.
         resolver 127.0.0.11 valid=10s ipv6=off;
-        set $chat_backend http://api:8000;
+        set $chat_backend "${CHAT_BACKEND_URL}";
         rewrite ^/api(/.*)$ $1 break;
         proxy_pass $chat_backend;
+        proxy_ssl_server_name on;
+        proxy_ssl_verify on;
+        proxy_ssl_verify_depth 3;
+        proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_buffering off;

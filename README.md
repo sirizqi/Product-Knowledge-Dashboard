@@ -11,6 +11,7 @@ This repository contains the React frontend for LokaAI. Administrators use a sep
 The interface supports Indonesian, English, Simplified Chinese, Japanese, Korean, French, and Spanish in both light and dark themes. It uses TypeScript, Vite, shadcn/ui, Tailwind CSS, and Lucide icons. The companion backend, `be-kaj-product-knowledge`, provides the FastAPI API and uses PostgreSQL for persistence and OpenCode to run the agents.
 
 - [Run with Docker](#run-with-docker)
+- [Deploy with Coolify](#deploy-with-coolify)
 - [Develop locally](#develop-locally)
 - [Use the chat workspace](#use-the-chat-workspace)
 - [Administer the workspace](#administer-the-workspace)
@@ -19,17 +20,9 @@ The interface supports Indonesian, English, Simplified Chinese, Japanese, Korean
 
 ## Run with Docker
 
-You need Docker with the Compose plugin and a checkout of the companion backend. The frontend Compose file imports the backend services through `include`. [Docker Compose include reference](https://docs.docker.com/reference/compose-file/include/)
+You need Docker with the Compose plugin and a checkout of the companion backend. Start the API and the web app as separate Compose projects. The local frontend joins the backend's Docker network to reach FastAPI. [Product Knowledge Service](https://github.com/sirizqi/Product-Knowledge-Service)
 
 ### 1. Set up the backend
-
-This example assumes both repositories are in the same parent directory.
-
-```text
-product-knowledge/
-├── be-kaj-product-knowledge/
-└── fe-kaj-product-knowledge/
-```
 
 For a new installation, copy the backend's `.env.example` to `.env` **in the backend directory**. Fill in the following values before starting Compose. If you already have a backend installation, use its existing configuration.
 
@@ -44,6 +37,8 @@ For a new installation, copy the backend's `.env.example` to `.env` **in the bac
 
 To generate a random token or password, run `python3 -c 'import secrets; print(secrets.token_urlsafe(48))'` once per value. To generate the Fernet key, run `python3 -c 'import base64, secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())'`. Keep these values in the backend configuration.
 
+Run `docker compose up --build -d` from the backend checkout, then check `http://127.0.0.1:8000/health`.
+
 ### 2. Point the frontend at the backend
 
 For a new installation, run the following from this repository.
@@ -52,24 +47,21 @@ For a new installation, run the following from this repository.
 cp .env.example .env
 ```
 
-Set `BACKEND_COMPOSE_FILE` in the frontend's `.env` to the path of the backend Compose file. Use this value for the sibling layout above.
-
-```dotenv
-BACKEND_COMPOSE_FILE=../be-kaj-product-knowledge/docker-compose.yml
-```
+Use the API's origin for `CHAT_BACKEND_URL`. The local example uses Docker's `api` service name. If the backend uses a custom Compose project name, set `BACKEND_DOCKER_NETWORK` to `<backend-project>_default`. If you are migrating from the old combined Compose file, set the frontend's `COMPOSE_PROJECT_NAME` to `product-knowledge-dashboard` and stop the old frontend container to free port `3000`.
 
 | Frontend Compose variable | Default | Purpose |
 | --- | --- | --- |
-| `BACKEND_COMPOSE_FILE` | `../product-knowledge-api/docker-compose.yml` | Path to the companion backend's Compose file. Supports absolute paths and paths relative to this repository. |
+| `CHAT_BACKEND_URL` | `http://api:8000` in `.env.example` | Origin that the frontend proxy uses to reach FastAPI. |
+| `BACKEND_DOCKER_NETWORK` | `product-knowledge_default` | Existing backend network used by the local override. |
 | `FRONTEND_PORT` | `3000` | Local port for the Nginx frontend. |
-| `COMPOSE_PROJECT_NAME` | `product-knowledge` | Compose project name. Match the existing backend project name to reuse its services and volumes. |
+| `COMPOSE_PROJECT_NAME` | `product-knowledge-dashboard` | Frontend Compose project name. |
 
-### 3. Build and start the stack
+### 3. Build and start the frontend
 
 ```sh
-docker compose config --quiet
-docker compose up --build -d
-docker compose ps
+docker compose -f docker-compose.yml -f docker-compose.local.yml config --quiet
+docker compose -f docker-compose.yml -f docker-compose.local.yml up --build -d
+docker compose -f docker-compose.yml -f docker-compose.local.yml ps
 curl -fsS http://localhost:3000/api/health
 ```
 
@@ -81,12 +73,17 @@ Sign in at **`/admin`** with the backend's `ADMIN_TOKEN`. Create a user under **
 
 | Task | Command |
 | --- | --- |
-| Rebuild the frontend while leaving its dependencies running | `docker compose up -d --build --no-deps frontend` |
-| Watch application logs | `docker compose logs -f frontend api opencode` |
-| Stop only the frontend | `docker compose stop frontend` |
-| Stop the entire stack and keep named volumes | `docker compose down` |
+| Rebuild the frontend | `docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build frontend` |
+| Watch frontend logs | `docker compose -f docker-compose.yml -f docker-compose.local.yml logs -f frontend` |
+| Stop the frontend | `docker compose -f docker-compose.yml -f docker-compose.local.yml down` |
 
-The backend stores conversation history in the `postgres-data` volume and OpenCode session data in `opencode-data`. Running `docker compose down -v` deletes those volumes and their data.
+The backend manages the `postgres-data` and `opencode-data` volumes in its own Compose project.
+
+## Deploy with Coolify
+
+1. Create a Docker Compose application from **Product-Knowledge-Service**. Set its Compose location to `/docker-compose.yml`, configure the backend environment variables, then assign `https://api.example.com:8000` to the `api` service in **Domains**. Confirm that `https://api.example.com/health` responds. [Product Knowledge Service deployment guide](https://github.com/sirizqi/Product-Knowledge-Service#deploy-with-coolify)
+2. Create a separate Docker Compose application from **Product-Knowledge-Dashboard**. Set its Compose location to `/docker-compose.yml`. Assign `https://app.example.com:80` to the `frontend` service and set `CHAT_BACKEND_URL=https://api.example.com` as a runtime variable. The port suffix in Coolify's **Domains** field specifies the container port. `CHAT_BACKEND_URL` uses the backend's actual HTTPS origin. [Coolify Compose documentation](https://coolify.io/docs/applications/builds/docker-compose)
+3. Deploy the dashboard and check `https://app.example.com/api/health`. The browser sends requests to the frontend origin and Nginx forwards `/api` requests to the service.
 
 ## Develop locally
 
@@ -184,7 +181,7 @@ When a question is submitted, the backend returns a turn ID and an events URL. T
 | `src/components/Thread.tsx` | Reply formatting, progressive text reveal, citations, and message actions. |
 | `src/components/admin/` | Admin screens and configuration forms. |
 | `src/components/ui/` and `src/styles.css` | Shared UI primitives, design tokens, and layout styles. |
-| `Dockerfile`, `docker-compose.yml`, and `docker/nginx.conf` | Production image, Compose integration, and reverse proxy configuration. |
+| `Dockerfile`, `docker-compose.yml`, and `docker/nginx.conf.template` | Production image, frontend Compose service, and reverse proxy configuration. |
 
 The backend's OpenAPI specification is at <http://127.0.0.1:8000/openapi.json>. See the companion repository's README for the full API contract and connector requirements.
 
@@ -194,9 +191,9 @@ Run `npm run check` and `npm run build` before making a frontend change availabl
 
 | Symptom | What to check |
 | --- | --- |
-| Compose reports a missing file or variable | Check `BACKEND_COMPOSE_FILE` in the frontend `.env` and the required values in the backend `.env`. Run `docker compose config --quiet` to validate the merged configuration. |
+| Compose reports a missing variable | Check `CHAT_BACKEND_URL` in the frontend environment and the required variables in the backend project. |
 | A host port is already in use | Set `FRONTEND_PORT` in the frontend configuration or `API_PORT` and `POSTGRES_PORT` in the backend configuration. Update `CHAT_BACKEND_URL` when using Vite with a different API port. |
-| The UI loads but the API shows as unavailable | Check `/api/health` and inspect `docker compose logs api opencode db`. For local development, check the Vite proxy target. |
+| The UI loads but the API shows as unavailable | Check `/api/health`, `CHAT_BACKEND_URL`, and the API's `/health` endpoint. For local Docker, verify the backend network name. For Vite, check the development proxy target. |
 | User or admin sign-in fails | Confirm that you are on `/login` for a user account or `/admin` for the administrator. If the session has expired, sign in again. |
 | Chat reports a model or source error | Run **Uji model** and check the configured knowledge strategy. For connector-based retrieval, run **Uji koneksi** and verify that the connection has access to the selected scope. |
 | Saved conversations or settings seem to be missing after restarting | Check that `COMPOSE_PROJECT_NAME` matches the existing installation and that Compose is using its original PostgreSQL volume. |
